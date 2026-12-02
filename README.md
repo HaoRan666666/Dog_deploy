@@ -15,6 +15,11 @@
 
 Dog_deploy runs the Robocon 2026 four-wheel legged robot's reinforcement learning policy on physical hardware. The C++ node reads the IMU and motor feedback, runs the ONNX policy, and commands 12 leg joints and four wheel motors. The deployment target is the RDK X5 with ROS 2 Humble.
 
+<p align="center">
+  <img src="https://github.com/HaoRan666666/Robocon_Wheeldog_2026/raw/6e0fded8537a04f4642b0fa38f361ec88cf62bb6/docs/media/wheeled_quadruped_hardware_demo.gif" width="480" alt="Motion demo on the physical WheelDog robot">
+</p>
+<p align="center"><a href="https://github.com/HaoRan666666/Robocon_Wheeldog_2026#hardware-demo">WheelDog hardware demonstration</a></p>
+
 ## Features
 
 - **C++ policy inference** uses ONNX Runtime on the CPU, checks the model input size at startup, and binds tensors to preallocated buffers.

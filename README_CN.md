@@ -15,6 +15,11 @@
 
 Dog_deploy 是 Robocon 2026 四轮足机器人的强化学习策略实机部署程序。C++ 节点读取 IMU 和电机反馈，运行 ONNX 策略，并控制 12 个腿部关节和 4 个轮电机。最终部署平台为运行 ROS 2 Humble 的 RDK X5。
 
+<p align="center">
+  <img src="https://github.com/HaoRan666666/Robocon_Wheeldog_2026/raw/6e0fded8537a04f4642b0fa38f361ec88cf62bb6/docs/media/wheeled_quadruped_hardware_demo.gif" width="480" alt="WheelDog 四轮足机器人实机运动演示">
+</p>
+<p align="center"><a href="https://github.com/HaoRan666666/Robocon_Wheeldog_2026/blob/main/README_CN.md#实机演示">WheelDog 实机演示</a></p>
+
 ## 核心特性
 
 - **C++ 策略推理**使用 ONNX Runtime 在 CPU 上运行，启动时校验模型输入大小，并将张量绑定到预分配的缓冲区。
