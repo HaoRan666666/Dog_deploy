@@ -56,7 +56,7 @@ The hardware layer runs the four buses in parallel, processes motors on each bus
 With Git installed, check out the deployment branch.
 
 ```bash
-git clone --branch CM5 https://github.com/HaoRan666666/Dog_deploy.git
+git clone --branch RDK https://github.com/HaoRan666666/Dog_deploy.git
 cd Dog_deploy
 ```
 

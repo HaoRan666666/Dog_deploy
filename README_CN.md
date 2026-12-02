@@ -56,7 +56,7 @@ flowchart TB
 安装 Git 后检出部署分支。
 
 ```bash
-git clone --branch CM5 https://github.com/HaoRan666666/Dog_deploy.git
+git clone --branch RDK https://github.com/HaoRan666666/Dog_deploy.git
 cd Dog_deploy
 ```
 
