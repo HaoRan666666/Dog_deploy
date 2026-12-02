@@ -148,7 +148,7 @@ ros2 topic echo /joy                  # 另开终端，按键看 buttons[] / axe
 source /opt/ros/humble/setup.bash
 source ~/Dog_deploy/install/setup.bash
 
-sudo -E ros2 launch roboparty_inference inference.launch.py robot:=wheel_quad
+sudo -E ros2 launch inference inference.launch.py robot:=wheel_quad
 ```
 
 **验收标准**：

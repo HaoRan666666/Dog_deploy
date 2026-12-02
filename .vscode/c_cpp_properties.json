@@ -14,7 +14,7 @@
                 "${workspaceFolder}/src/inference/src",
                 "${workspaceFolder}/src/inference/thirdparty/onnxruntime/include",
                 "${workspaceFolder}/build/damiao_imu",
-                "${workspaceFolder}/build/roboparty_motors",
+                "${workspaceFolder}/build/motors",
                 "/usr/include/eigen3",
                 "/usr/include",
                 "/opt/ros/jazzy/include/**",

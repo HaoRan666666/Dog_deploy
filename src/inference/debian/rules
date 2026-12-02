@@ -27,14 +27,15 @@ override_dh_auto_configure:
 	dh_auto_configure -- \
 		-DCMAKE_INSTALL_PREFIX=/opt/roboparty \
 		-DCMAKE_PREFIX_PATH="/opt/roboparty;/opt/ros/humble" \
+		-DINFERENCE_USE_LEGACY_MOTORS=ON \
 		-DCMAKE_BUILD_TYPE=Release
 
 override_dh_install:
 	dh_install
 	
 	# robot profiles
-	if [ -d "debian/$(PKG_NAME)/opt/roboparty/share/roboparty_inference/robots" ]; then \
-		find debian/$(PKG_NAME)/opt/roboparty/share/roboparty_inference/robots -type f \( -name "*.yaml" -o -name "*.onnx" \) -exec chmod 644 {} \; ; \
+	if [ -d "debian/$(PKG_NAME)/opt/roboparty/share/inference/robots" ]; then \
+		find debian/$(PKG_NAME)/opt/roboparty/share/inference/robots -type f \( -name "*.yaml" -o -name "*.onnx" \) -exec chmod 644 {} \; ; \
 	fi
 	
 	# Fix onnxruntime symlinks

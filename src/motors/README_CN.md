@@ -1,11 +1,11 @@
-# roboto_motors
+# motors
 
 Roboto 平台电机驱动库，提供 C++ 和 Python SDK。支持 **DM（达妙）**、**EVO**、**Xynova（CAN-FD）**、**LeadRobot** 电机控制器，通过 SocketCAN 通信。
 
 ## 架构
 
 ```
-roboto_motors/
+motors/
 ├── include/
 │   └── motor_driver.hpp           # 抽象基类 + 工厂模式
 ├── src/
@@ -83,7 +83,7 @@ auto motor = MotorDriver::create_motor(
 依赖: `spdlog`, `fmt`, `Boost`, `Eigen3`, `pybind11`, `ament_cmake` (ROS 2)
 
 ```bash
-colcon build --packages-select roboto_motors
+colcon build --packages-select motors
 ```
 
 ## 使用方法

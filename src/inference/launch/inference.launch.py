@@ -11,9 +11,9 @@
 #   4. 将路径和参数注入 ROS2 参数服务器, 启动推理节点
 #
 # 使用示例:
-#   ros2 launch roboparty_inference inference.launch.py
-#   ros2 launch roboparty_inference inference.launch.py robot:=wheel_quad policy:=default
-#   ros2 launch roboparty_inference inference.launch.py robot:=wheel_quad policy:=default.yaml
+#   ros2 launch inference inference.launch.py
+#   ros2 launch inference inference.launch.py robot:=wheel_quad policy:=default
+#   ros2 launch inference inference.launch.py robot:=wheel_quad policy:=default.yaml
 # ============================================================================
 
 from launch import LaunchDescription
@@ -62,19 +62,19 @@ def launch_setup(context, *args, **kwargs):
     policy_file = policy if policy.endswith(".yaml") else f"{policy}.yaml"
 
     # ── 步骤 4: 路径拼接 ─────────────────────────────────────────────────
-    # 通过 ament_index 找到包的安装目录 (install/share/roboparty_inference)
+    # 通过 ament_index 找到包的安装目录 (install/share/inference)
     robot_dir = os.path.join(
-        get_package_share_directory("roboparty_inference"),
+        get_package_share_directory("inference"),
         "robots",
         robot,                          # 如 "wheel_quad"
     )
-    # robot_dir = ".../share/roboparty_inference/robots/wheel_quad"
+    # robot_dir = ".../share/inference/robots/wheel_quad"
 
     robot_config = os.path.join(robot_dir, "robot.yaml")
-    # → "/path/to/share/roboparty_inference/robots/wheel_quad/robot.yaml"
+    # → "/path/to/share/inference/robots/wheel_quad/robot.yaml"
 
     policy_config = os.path.join(robot_dir, "configs", policy_file)
-    # → "/path/to/share/roboparty_inference/robots/wheel_quad/configs/default.yaml"
+    # → "/path/to/share/inference/robots/wheel_quad/configs/default.yaml"
 
     # ── 步骤 5: 文件存在性检查 ──────────────────────────────────────────
     # 提前失败, 给出清晰的错误信息 (而不是等节点启动后才发现文件不存在)
@@ -86,7 +86,7 @@ def launch_setup(context, *args, **kwargs):
     # ── 步骤 6: 返回要启动的 ROS2 节点列表 ──────────────────────────────
     return [
         Node(
-            package="roboparty_inference",      # ROS2 包名 (package.xml 中定义)
+            package="inference",      # ROS2 包名 (package.xml 中定义)
             executable="inference_node",        # 可执行文件名 (CMakeLists.txt 中 add_executable)
             name="inference_node",              # 节点实例名 (可在 ros2 node list 中看到)
             parameters=[
@@ -153,7 +153,7 @@ def generate_launch_description():
 #     policy = LaunchConfiguration("policy").perform(context) → "default"
 #       ↓
 #     路径拼接:
-#     robot_dir = .../share/roboparty_inference/robots/wheel_quad/
+#     robot_dir = .../share/inference/robots/wheel_quad/
 #     policy_config = robot_dir/configs/default.yaml
 #       ↓
 #   Node parameters = [policy_config, {"robot_config": ..., "model_dir": ...}]

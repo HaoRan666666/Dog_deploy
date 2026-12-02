@@ -1,11 +1,11 @@
-# roboto_motors
+# motors
 
 Motor driver library for the Roboto platform with C++ and Python SDK support. Supports **DM** (达妙), **EVO**, **Xynova** (CAN-FD), and **LeadRobot** motor controllers via SocketCAN.
 
 ## Architecture
 
 ```
-roboto_motors/
+motors/
 ├── include/
 │   └── motor_driver.hpp           # Abstract base class with factory pattern
 ├── src/
@@ -83,7 +83,7 @@ auto motor = MotorDriver::create_motor(
 Requires: `spdlog`, `fmt`, `Boost`, `Eigen3`, `pybind11`, `ament_cmake` (ROS 2)
 
 ```bash
-colcon build --packages-select roboto_motors
+colcon build --packages-select motors
 ```
 
 ## Usage

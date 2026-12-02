@@ -76,13 +76,15 @@ sudo apt install -y git build-essential cmake ccache python3-dev \
 
 ### 编译工作空间
 
-在仓库根目录执行。colcon 会先构建 `damiao_imu` 和 `roboparty_motors`，再构建 `roboparty_inference`。
+在仓库根目录执行。colcon 会先构建 `damiao_imu` 和 `motors`，再构建 `inference`。
 
 ```bash
 source /opt/ros/humble/setup.bash
-colcon build --packages-up-to roboparty_inference
+colcon build --packages-up-to inference
 source install/setup.bash
 ```
+
+如果在包改名前编译过此仓库，请在新的工作空间构建，或给 colcon 指定新的构建和安装目录，然后加载新的环境脚本。
 
 ### 准备策略
 
@@ -123,7 +125,7 @@ done
 在仓库根目录打开各终端，分别加载 `/opt/ros/humble/setup.bash` 和 `install/setup.bash`。使用手柄时，在独立终端运行 `ros2 run joy joy_node`，并通过 `/joy` 核对映射。
 
 ```bash
-ros2 launch roboparty_inference inference.launch.py robot:=wheel_quad policy:=default
+ros2 launch inference inference.launch.py robot:=wheel_quad policy:=default
 ```
 
 启动时节点会打开硬件接口，策略推理处于暂停状态。保持机器人架空，按 **B** 使能电机，按 **A** 平滑过渡到站立姿态，再按 **X** 启动推理。落地前观察 `/action`、`/joint_states` 和 `/imu`。

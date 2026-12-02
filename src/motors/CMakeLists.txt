@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.12)
-project(roboparty_motors)
+project(motors)
 
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O3")
 if(NOT CMAKE_CROSSCOMPILING)
@@ -53,8 +53,8 @@ install(TARGETS motors lro_motors lingzu_motors motors_can motors_canfd
 )
 
 # Install our custom Config for non-ROS consumers (Deb mode)
-install(FILES cmake/roboparty_motorsConfig.cmake
-  DESTINATION lib/cmake/roboparty_motors
+install(FILES cmake/motorsConfig.cmake
+  DESTINATION lib/cmake/motors
 )
 
 pybind11_add_module(motors_py

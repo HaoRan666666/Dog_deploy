@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
-  <name>roboparty_inference</name>
+  <name>inference</name>
   <version>1.2.0</version>
   <description>inference package</description>
   <maintainer email="ZhihaoLiu_hit@163.com">RoboParty</maintainer>
@@ -15,7 +15,7 @@
   <depend>geometry_msgs</depend>
   <depend>std_srvs</depend>
   <depend>damiao_imu</depend>
-  <depend>roboparty_motors</depend>
+  <depend>motors</depend>
 
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>

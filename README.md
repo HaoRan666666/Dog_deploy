@@ -76,13 +76,15 @@ sudo apt install -y git build-essential cmake ccache python3-dev \
 
 ### Build
 
-Run from the repository root. Colcon builds `damiao_imu` and `roboparty_motors` before `roboparty_inference`.
+Run from the repository root. Colcon builds `damiao_imu` and `motors` before `inference`.
 
 ```bash
 source /opt/ros/humble/setup.bash
-colcon build --packages-up-to roboparty_inference
+colcon build --packages-up-to inference
 source install/setup.bash
 ```
+
+If this checkout was built before the package rename, build in a fresh workspace or use new colcon build and install directories, then source the new setup file.
 
 ### Policy Preparation
 
@@ -123,7 +125,7 @@ See the [staged hardware test guide](DEPLOYMENT_TEST.md) for the test sequence. 
 From the repository root in each terminal, source `/opt/ros/humble/setup.bash` and `install/setup.bash`. For gamepad operation, run `ros2 run joy joy_node` in a separate terminal and verify the mapping on `/joy`.
 
 ```bash
-ros2 launch roboparty_inference inference.launch.py robot:=wheel_quad policy:=default
+ros2 launch inference inference.launch.py robot:=wheel_quad policy:=default
 ```
 
 Launch opens the hardware interfaces with policy inference paused. With the robot supported, press **B** to enable the motors, **A** for the standing transition, then **X** to start inference. Observe `/action`, `/joint_states` and `/imu` before testing on the ground.

@@ -2,7 +2,7 @@
 # Copyright (C) 2025-2026 Luo1imasi
 
 cmake_minimum_required(VERSION 3.16)
-project(roboparty_inference)
+project(inference)
 
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O3 -march=native")
 set(CMAKE_CXX_COMPILER_LAUNCHER ccache)
@@ -24,9 +24,18 @@ find_package(Boost COMPONENTS system)
 find_package(Eigen3 REQUIRED)
 find_package(spdlog REQUIRED)
 find_package(fmt REQUIRED)
-find_package(roboparty_motors REQUIRED)
 find_package(damiao_imu REQUIRED)
 find_package(Python3 COMPONENTS Interpreter Development REQUIRED)
+
+option(INFERENCE_USE_LEGACY_MOTORS "Use the motor library from the upstream Debian package" OFF)
+if(INFERENCE_USE_LEGACY_MOTORS)
+  find_package(roboparty_motors REQUIRED)
+  set(MOTORS_TARGET roboparty_motors::roboparty_motors)
+else()
+  find_package(motors REQUIRED)
+  set(MOTORS_TARGET motors::motors)
+endif()
+
 # pybind11_add_module 默认链接 pybind11::lto（注入 -flto 串行 LTO），
 # 会让 lto-wrapper 报 "serial compilation of N LTRANS jobs" 且拖慢构建。
 # robot_py 只是对已 -O3 的 robot 静态库做薄封装，LTO 无收益，直接关闭。
@@ -55,7 +64,7 @@ target_include_directories(robot
 )
 
 target_link_libraries(robot PUBLIC ${PUBLIC_DEPENDENCIES} utils
-  roboparty_motors::roboparty_motors
+  ${MOTORS_TARGET}
   damiao_imu::damiao_imu_lib
 )
 

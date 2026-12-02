@@ -13,7 +13,7 @@
 | 系统 | Ubuntu 22.04（jammy） |
 | ROS2 | Humble |
 | Python | 3.10 |
-| 三个包 | `damiao_imu`（IMU 驱动）、`roboparty_motors`（电机驱动）、`roboparty_inference`（推理节点） |
+| 三个包 | `damiao_imu`（IMU 驱动）、`motors`（电机驱动）、`inference`（推理节点） |
 | 依赖关系 | `inference` → `motors` + `damiao_imu`（**构建顺序不能反**） |
 
 代码已自动适配 ARM64：`src/inference/thirdparty/CMakeLists.txt` 会根据
@@ -94,16 +94,15 @@ cd ~/Dog_deploy
 rm -rf build install log
 
 # 2) 先构建两个底层库（inference 依赖它们）
-colcon build --packages-select damiao_imu roboparty_motors
+colcon build --packages-select damiao_imu motors
 
 # 3) 再构建推理节点
 source install/setup.bash
-colcon build --packages-select roboparty_inference
+colcon build --packages-select inference
 ```
 
 - 首次构建会解压 onnxruntime + 编译 yaml-cpp，CM5 上约 15～30 分钟。
 - 可用 `--parallel-workers 8` 提速。
-- 若要用 `rosdep` 装依赖，见 §5 的「package.xml 隐患」——需先修复后才能 `rosdep install` 通过。
 
 ---
 
@@ -118,7 +117,7 @@ ros2 launch damiao_imu damiao_imu.launch.py device:=/dev/ttyACM0
 ros2 topic echo /imu/data_raw
 
 # 4.2 启动推理（SCHED_FIFO 实时调度需要 root）
-sudo -E ros2 launch roboparty_inference inference.launch.py robot:=wheel_quad
+sudo -E ros2 launch inference inference.launch.py robot:=wheel_quad
 ```
 
 ---
@@ -137,17 +136,6 @@ sudo -E ros2 launch roboparty_inference inference.launch.py robot:=wheel_quad
 | **串口** | IMU 用 `/dev/ttyACM0`（换口需改 `robot.yaml` 的 `imu_interface`） |
 | **内存** | 推理 + `mlockall()` 锁内存，建议 CM5 8/16GB 版本 |
 
-### ⚠️ package.xml 隐患（`roboparty_imu` 拼写错误）
-
-`src/inference/package.xml` 里声明了 `<depend>roboparty_imu</depend>`，但实际的
-IMU 包名是 **`damiao_imu`**（`roboparty_imu` 已不存在，是历史命名残留）。
-
-- 影响：`rosdep install --from-paths src` 会因找不到 `roboparty_imu` 而**报错**；
-- 不影响：上面 §3 的 `colcon build --packages-select` 直接构建（CMake 里用的是
-  `find_package(damiao_imu)`，是正确的）。
-
-建议把该行改成 `<depend>damiao_imu</depend>`。
-
 ---
 
 ## 6. 常见问题排查
@@ -156,7 +144,6 @@ IMU 包名是 **`damiao_imu`**（`roboparty_imu` 已不存在，是历史命名�
 |------|------|------|
 | `The message type '...' is invalid` | 当前终端没 source 工作区 | `source /opt/ros/humble/setup.bash && source ~/Dog_deploy/install/setup.bash` |
 | 链接报 `x86-64` 相关错误 | 用到了 x64 的 onnxruntime | 删 `src/inference/thirdparty/onnxruntime` 后重新 build |
-| `rosdep` 报找不到 `roboparty_imu` | package.xml 包名残留 | 改为 `<depend>damiao_imu</depend>` |
 | 串口 `Permission denied` | 没加 dialout 组 | `sudo usermod -a -G dialout $USER` 重新登录 |
 | `operation not permitted` (mlockall/SCHED_FIFO) | 没 root | 用 `sudo -E` 启动 |
 | IMU 打不开 | 设备路径不对 | `ls /dev/ttyACM*` 确认后改 `robot.yaml` |
