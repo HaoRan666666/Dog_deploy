@@ -54,7 +54,7 @@ target_include_directories(robot
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 )
 
-target_link_libraries(robot PUBLIC ${PUBLIC_DEPENDENCIES} utils cnpy
+target_link_libraries(robot PUBLIC ${PUBLIC_DEPENDENCIES} utils
   roboparty_motors::roboparty_motors
   damiao_imu::damiao_imu_lib
 )
@@ -69,9 +69,8 @@ target_include_directories(inference_node
   $<INSTALL_INTERFACE:include>
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   ${ONNXRUNTIME_INCLUDE_DIR}
-  ${CNPY_INCLUDE_DIR}
 )
-target_link_libraries(inference_node PUBLIC ${PUBLIC_DEPENDENCIES} utils cnpy robot)
+target_link_libraries(inference_node PUBLIC ${PUBLIC_DEPENDENCIES} utils robot)
 ament_target_dependencies(inference_node PUBLIC rclcpp sensor_msgs geometry_msgs std_srvs)
 
 set_target_properties(inference_node PROPERTIES LINK_FLAGS "-Wl,--no-as-needed")

@@ -1,3 +1,0 @@
-[submodule "thirdparty/cnpy"]
-	path = thirdparty/cnpy
-	url = https://github.com/rogersce/cnpy

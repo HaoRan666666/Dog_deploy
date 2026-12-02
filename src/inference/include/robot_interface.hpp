@@ -34,7 +34,7 @@
 //   2. 电机控制    — MIT 模式 (位置+速度+KP+KD+前馈力矩) 的 PD 控制器
 //   3. 传感器读取  — 关节位置/速度/力矩 + IMU 四元数/角速度
 //   4. IMU 外参处理 — 将 IMU 坐标系的数据变换到机体坐标系
-//   5. 安全机制    — 电机离线检测、未初始化守卫、闭链解耦保护
+//   5. 安全机制    — 电机离线检测、未初始化守卫
 //
 // 线程安全设计:
 //   - joint_mutex_:  保护 joint_q_/joint_vel_/joint_tau_ (control 写, inference 读)
@@ -44,7 +44,6 @@
 // 设计模式:
 //   - 外观模式 (Facade):    将电机和 IMU 两个独立子系统封装为统一接口
 //   - 工厂模式 (Factory):   MotorDriver::create_motor() / IMUDriver::create_imu()
-//   - 策略模式 (Strategy):  ankle_decouple_ (闭链解耦算法可替换)
 // ============================================================================
 class RobotInterface {
    public:
@@ -56,7 +55,7 @@ class RobotInterface {
     // 初始化顺序 (严格):
     //   ① 解析 IMU 配置 → setup_imu() (可选, 无 IMU 字段则跳过)
     //   ② 解析 motors 配置 → setup_motors() (必须, 否则 throw)
-    //   ③ 解析 robot 配置 → 构建 motor2urdf_ 映射 + 外参矩阵 + 解耦器
+    //   ③ 解析 robot 配置 → 构建 motor2urdf_ 映射 + 外参矩阵
     //   ④ 创建线程池 (线程数 = CAN 口数)
     //   ⑤ 所有状态 buffer 初始化为零
     // =========================================================================
@@ -93,12 +92,12 @@ class RobotInterface {
     //   motor_interface_[i] = "can0"          ← 第 i 个 CAN 口的接口名
     //   motor_num_[i]       = 3               ← 第 i 个 CAN 口上的电机数
     //   motor_id_[start..start+3] = {1,2,3}   ← 这些电机的物理 ID
-    //   motor_type_[k]      = "RPO"           ← 第 k 个电机的类型 (每电机一个)
+    //   motor_type_[k]      = "LRO_CAN"           ← 第 k 个电机的类型 (每电机一个)
     //   所以 motor_interface_.size() == CAN 口数量, motor_id_.size() == 总电机数
     // =========================================================================
     struct MotorsCfg {
         int master_id_offset_;                                    // 主机 ID 偏移 (CAN 帧标识)
-        std::vector<std::string> motor_type_;                     // 电机类型 (每电机一个, 如 "RPO")
+        std::vector<std::string> motor_type_;                     // 电机类型 (每电机一个, 如 "LRO_CAN")
         std::vector<std::string> motor_interface_type_;           // 接口类型 (每 CAN 口一个, 如 "canfd")
         std::vector<std::string> motor_interface_;                // 接口名 (每 CAN 口一个, 如 "can0")
         std::vector<long int> motor_id_;                          // 电机物理 ID (每电机一个)
@@ -111,10 +110,6 @@ class RobotInterface {
     // RobotCfg — 机器人运动学/控制配置 (从 robot.yaml 的 robot: 段解析)
     // =========================================================================
     struct RobotCfg {
-        // 闭链关节电机索引: 哪些电机属于踝关节并联连杆机构
-        // 例如 [10, 11, 14, 15] 表示左踝和右踝各有 2 个电机
-        std::vector<long int> close_chain_motor_idx_;
-
         // 电机方向符号: +1 或 -1, 决定了电机正向旋转对应关节正转还是反转
         // 物理安装方向可能导致电机与 URDF 定义的关节正方向相反
         std::vector<long int> motor_sign_;
@@ -150,9 +145,8 @@ class RobotInterface {
     //
     // 执行流程:
     //   ① (锁 joint_mutex_) 反向读出电机实际位置/速度/电流
-    //   ② (可选) 踝关节闭链解耦: 电机读数 → 真实关节角度, 真实力矩 → 电机电流
-    //   ③ (锁 motors_mutex_) 组装 motor_*_target_ 数组
-    //   ④ motors_mit_cmd() 通过线程池并行发送到各 CAN 口
+    //   ② (锁 motors_mutex_) 组装 motor_*_target_ 数组
+    //   ③ motors_mit_cmd() 通过线程池并行发送到各 CAN 口
     //
     // 注意: 如果电机未初始化 (is_init_==false), 函数直接返回, 不执行任何操作
     // =========================================================================
@@ -189,7 +183,6 @@ class RobotInterface {
     //   ① exec_motors_parallel(refresh_motor_status): 发送状态请求到所有电机
     //   ② sleep(1000ms):                               等待电机回复
     //   ③ exec_motors_parallel(get_motor_pos/spd/current): 读取编码器数据
-    //   ④ (可选) forward_close_chain():                  踝关节数值解耦
     //
     // 与 apply_action 中读回的区别:
     //   - refresh_joints 需要 1000ms 等待 (电机回复慢)
@@ -210,11 +203,10 @@ class RobotInterface {
     // =========================================================================
 
     // -------------------------------------------------------------------------
-    // get_joint_q — 读取关节位置 [rad] (URDF 顺序, 23 维)
+    // get_joint_q — 读取关节位置 [rad] (URDF 顺序)
     //
     // 数据来源: joint_q_, 在 apply_action() 中由电机编码器刷新 (250Hz)
     // 坐标系:   已通过 motor2urdf_ 从 CAN 顺序转为 URDF 顺序
-    //           已通过 forward_close_chain 从电机角度解耦为关节角度
     // -------------------------------------------------------------------------
     std::vector<float> get_joint_q() {
         if (!is_init_.load()) {
@@ -225,7 +217,7 @@ class RobotInterface {
     }
 
     // -------------------------------------------------------------------------
-    // get_joint_vel — 读取关节速度 [rad/s] (URDF 顺序, 23 维)
+    // get_joint_vel — 读取关节速度 [rad/s] (URDF 顺序)
     // -------------------------------------------------------------------------
     std::vector<float> get_joint_vel() {
         if (!is_init_.load()) {
@@ -236,7 +228,7 @@ class RobotInterface {
     }
 
     // -------------------------------------------------------------------------
-    // get_joint_tau — 读取关节力矩 [Nm] (URDF 顺序, 23 维)
+    // get_joint_tau — 读取关节力矩 [Nm] (URDF 顺序)
     //
     // 注意: 这是电机电流 × 力矩常数 估算的力矩, 不是直接力矩传感器
     // -------------------------------------------------------------------------
@@ -413,10 +405,6 @@ class RobotInterface {
     //   写入时: joint_q_[motor2urdf_[motor_idx]] = motor_value
     //           CAN 顺序的电机数据映射到 URDF 顺序的关节数据
     //   读取时: 直接返回 joint_q_, 因为已经是 URDF 顺序
-    //
-    // 踝关节闭链解耦:
-    //   在 forward_close_chain() 中原地修改 joint_q_, joint_vel_, joint_tau_
-    //   将两个耦合的电机读数解耦为两个独立的关节角度
     // =========================================================================
     std::vector<float> joint_q_, joint_vel_, joint_tau_;
 
@@ -441,18 +429,12 @@ class RobotInterface {
     // =========================================================================
     // 索引映射表 (构造时从 robot.yaml 的 urdf2motor 计算)
     //
-    // close_chain_joint_idx_: 踝关节在 URDF 中的索引
-    //   从 close_chain_motor_idx_ 通过 urdf2motor_ 映射而来
-    //   例如: close_chain_motor_idx_ = [10, 11, 14, 15]
-    //         urdf2motor_ = [3,0,5,1,2,4,6,7,9,8,10,11,14,15,12,13,16,17,18,19,20,21,22]
-    //         → close_chain_joint_idx_ = [10, 11, 12, 13]  (这些是 URDF 中的踝关节)
-    //
     // motor2urdf_: CAN 电机索引 → URDF 关节索引
     //   由 urdf2motor_ 反推: motor2urdf_[urdf2motor_[i]] = i
     //   例如: motor2urdf_ = [1, 3, 4, 0, 5, 2, 6, 7, 8, 9, 10, 11, 14, 15, 12, 13, 16, ...]
     //         motor2urdf_[0] = 1 → 电机数组中第 0 个电机对应 URDF 第 1 个关节
     // =========================================================================
-    std::vector<int> close_chain_joint_idx_, motor2urdf_;
+    std::vector<int> motor2urdf_;
 
     // =========================================================================
     // 私有方法
@@ -466,7 +448,7 @@ class RobotInterface {
     //     for each 该 CAN 口的电机:
     //       MotorDriver::create_motor(id, interface_type, interface, type, model, ...)
     //
-    // 调用 factory 创建具体电机驱动 (如 RpoMotor, UnitreeMotor 等)
+    // 通过工厂创建电机驱动
     // -------------------------------------------------------------------------
     void setup_motors();
 
@@ -507,5 +489,4 @@ class RobotInterface {
     // =========================================================================
     void motors_mit_cmd();
 
-    // forward_close_chain removed — no closed-chain ankle mechanism in use
 };

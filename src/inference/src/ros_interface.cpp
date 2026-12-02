@@ -12,7 +12,6 @@
 //
 // 配置中多个策略用平行数组描述，第 i 个元素对应第 i 个策略:
 //   model_names[i]        →  ONNX 模型文件名
-//   motion_names[i]       →  运动轨迹 NPZ 文件 (可为空)
 //   obs_layouts[i]        →  观测分量布局字符串
 //   frame_stacks[i]       →  保留多少帧历史
 //   obs_stack_orders[i]   →  帧排列方式 (frame_major / obs_major)
@@ -25,16 +24,13 @@ void InferenceNode::load_config() {
     this->declare_parameter<std::string>("policy_name", "default");
     this->declare_parameter<std::string>("robot_config", default_robot_dir + "/robot.yaml");
     this->declare_parameter<std::string>("model_dir", default_robot_dir + "/models");
-    this->declare_parameter<std::string>("motion_dir", default_robot_dir + "/motions");
     this->declare_parameter<std::vector<std::string>>("model_names", std::vector<std::string>{});
-    this->declare_parameter<std::vector<std::string>>("motion_names", std::vector<std::string>{});
     this->declare_parameter<std::vector<std::string>>("obs_layouts", std::vector<std::string>{});
     this->declare_parameter<std::vector<std::string>>("extra_obs_layouts", std::vector<std::string>{});
     this->declare_parameter<std::vector<long int>>("frame_stacks", std::vector<long int>{});
     this->declare_parameter<std::vector<std::string>>("obs_stack_orders", std::vector<std::string>{});
     this->declare_parameter<float>("act_alpha", 0.9);
     this->declare_parameter<int>("intra_threads", -1);
-    this->declare_parameter<std::string>("perception_obs_topic", "elevation_data");
     this->declare_parameter<int>("joint_num", 16);
     this->declare_parameter<int>("decimation", 8);
     this->declare_parameter<float>("dt", 0.0025);
@@ -55,7 +51,6 @@ void InferenceNode::load_config() {
 
     // ── 从 ROS2 参数服务器读取实际值 ─────────────────────────────────────
     std::vector<std::string> model_names;
-    std::vector<std::string> motion_names;
     std::vector<std::string> obs_layouts;
     std::vector<std::string> extra_obs_layouts;
     std::vector<long int> frame_stacks;
@@ -63,21 +58,17 @@ void InferenceNode::load_config() {
     std::string robot_name;
     std::string policy_name;
     std::string model_dir;
-    std::string motion_dir;
     this->get_parameter("robot_name", robot_name);
     this->get_parameter("policy_name", policy_name);
     this->get_parameter("robot_config", robot_config_path_);
     this->get_parameter("model_dir", model_dir);
-    this->get_parameter("motion_dir", motion_dir);
     this->get_parameter("model_names", model_names);
-    this->get_parameter("motion_names", motion_names);
     this->get_parameter("obs_layouts", obs_layouts);
     this->get_parameter("extra_obs_layouts", extra_obs_layouts);
     this->get_parameter("frame_stacks", frame_stacks);
     this->get_parameter("obs_stack_orders", obs_stack_orders);
     this->get_parameter("act_alpha", act_alpha_);
     this->get_parameter("intra_threads", intra_threads_);
-    this->get_parameter("perception_obs_topic", perception_obs_topic_);
     this->get_parameter("joint_num", joint_num_);
     this->get_parameter("decimation", decimation_);
     this->get_parameter("dt", dt_);
@@ -103,7 +94,6 @@ void InferenceNode::load_config() {
 
     // ── 清空旧策略列表，准备重建 ─────────────────────────────────────────
     policies_.clear();
-    perception_obs_num_ = 0;
     const size_t policy_count = model_names.size();
     if (policy_count == 0) {
         throw std::runtime_error("model_names must contain at least one policy");
@@ -127,7 +117,6 @@ void InferenceNode::load_config() {
     require_empty_or_policy_count(extra_obs_layouts, "extra_obs_layouts");
     require_policy_count(frame_stacks, "frame_stacks");
     require_policy_count(obs_stack_orders, "obs_stack_orders");
-    require_empty_or_policy_count(motion_names, "motion_names");
 
     // ── 资源路径解析 lambda ──────────────────────────────────────────────
     // 若 asset_name 是绝对路径则直接使用，否则拼接 base_dir
@@ -142,7 +131,6 @@ void InferenceNode::load_config() {
     // ── 逐策略解析配置并构建 PolicyRuntime ───────────────────────────────
     for (size_t i = 0; i < policy_count; i++) {
         const std::string& policy_model_name = model_names[i];
-        const std::string policy_motion_name = motion_names.empty() ? "" : motion_names[i];
         const std::string policy_extra_obs_layout = extra_obs_layouts.empty() ? "" : extra_obs_layouts[i];
         const int policy_frame_stack = static_cast<int>(frame_stacks[i]);
         const std::string& policy_obs_stack_order_name = obs_stack_orders[i];
@@ -157,7 +145,6 @@ void InferenceNode::load_config() {
         PolicyRuntime policy;
         policy.name = policy_model_name;
         policy.model_path = resolve_asset_path(model_dir, policy_model_name);
-        // Motion policy support removed (not used by wheel_quad)
 
         // 解析主观测布局: "ang_vel:3, gravity_b:3, ..." → vector<ObsSourceSpec>
         policy.obs_layout = parse_obs_layout(obs_layouts[i], "obs_layouts[" + std::to_string(i) + "]");
@@ -165,20 +152,14 @@ void InferenceNode::load_config() {
         for (const ObsSourceSpec& source : policy.obs_layout) {
             policy.obs_layout_sizes.push_back(source.size);   // 记录每个分量的维度 (用于 ObsMajor 模式)
             policy.obs_num += source.size;                     // 累加单帧观测总维度
-            if (source.name == "perception") {
-                perception_obs_num_ = source.size;             // 记录感知观测维度 (高度图)
-            }
         }
 
-        // 解析额外观测布局 (如 attention encoder 的 perception 输入)
+        // 解析额外观测布局
         if (!policy_extra_obs_layout.empty()) {
             policy.extra_obs_layout = parse_obs_layout(policy_extra_obs_layout,
                                                        "extra_obs_layouts[" + std::to_string(i) + "]");
             for (const ObsSourceSpec& source : policy.extra_obs_layout) {
                 policy.extra_obs_num += source.size;
-                if (source.name == "perception") {
-                    perception_obs_num_ = source.size;
-                }
             }
         }
 
@@ -194,7 +175,6 @@ void InferenceNode::load_config() {
     RCLCPP_INFO(this->get_logger(), "policy_name: %s", policy_name.c_str());
     RCLCPP_INFO(this->get_logger(), "robot_config: %s", robot_config_path_.c_str());
     RCLCPP_INFO(this->get_logger(), "model_dir: %s", model_dir.c_str());
-    RCLCPP_INFO(this->get_logger(), "motion_dir: %s", motion_dir.c_str());
     for (size_t i = 0; i < policies_.size(); i++) {
         RCLCPP_INFO(this->get_logger(), "policy %zu: %s", i, policies_[i].name.c_str());
         RCLCPP_INFO(this->get_logger(), "policy_model_path %zu: %s", i, policies_[i].model_path.c_str());
@@ -233,8 +213,7 @@ void InferenceNode::load_config() {
 //   按钮 A (buttons[0]) → 复位关节到默认角度
 //   按钮 X (buttons[3]) → 启动/暂停推理
 //   按钮 Y (buttons[4]) → 切换控制源 (手柄 / /cmd_vel)
-//   按钮 LB (buttons[6]) → 切换中断模式 或 运动策略
-//   按钮 RB (buttons[7]) → 切换运动策略 (在多个 motion 策略间轮转)
+//   按钮 LB (buttons[6]) → 切换中断模式
 //
 // 所有按钮使用边沿检测 (当前按下且上一周期未按下)，防止持续按住时重复触发
 // ============================================================================
@@ -334,8 +313,6 @@ void InferenceNode::subs_joy_callback(const std::shared_ptr<sensor_msgs::msg::Jo
         last_button4_ = msg->buttons[6];
     }
 
-    // ── 按钮 RB (buttons[7]): motion policy switching removed ──────
-
     // 保存本轮按钮状态，供下一周期边沿检测
     last_button0_ = msg->buttons[1];
     last_button1_ = msg->buttons[0];
@@ -355,29 +332,6 @@ void InferenceNode::subs_cmd_callback(const std::shared_ptr<geometry_msgs::msg::
         cmd_vel_[0] = std::clamp(msg->linear.x, clip_cmd_[0], clip_cmd_[1]);
         cmd_vel_[1] = std::clamp(msg->linear.y, clip_cmd_[2], clip_cmd_[3]);
         cmd_vel_[2] = std::clamp(msg->angular.z, clip_cmd_[4], clip_cmd_[5]);
-    }
-}
-
-// ============================================================================
-// subs_elevation_callback — 感知观测 (高度图/高程数据) 回调
-//
-// 接收外部感知模块发布的地形高程数据 (如 height scan 或 elevation map)
-// 数据存入 perception_obs_buffer_，供后续拼接到 ONNX 输入中
-// 若消息尺寸不足则填充 0 并告警
-// ============================================================================
-void InferenceNode::subs_elevation_callback(const std::shared_ptr<std_msgs::msg::Float32MultiArray> msg) {
-    if (perception_obs_num_ > 0) {
-        std::unique_lock<std::mutex> lock(perception_mutex_);
-        if (msg->data.size() < perception_obs_buffer_.size()) {
-            RCLCPP_WARN(this->get_logger(),
-                        "Perception obs message too small: got %zu, expected %zu",
-                        msg->data.size(), perception_obs_buffer_.size());
-            std::fill(perception_obs_buffer_.begin(), perception_obs_buffer_.end(), 0.0f);
-            return;
-        }
-        std::copy(msg->data.begin(),
-                  msg->data.begin() + perception_obs_buffer_.size(),
-                  perception_obs_buffer_.begin());
     }
 }
 

@@ -23,7 +23,7 @@ struct OperatingScope {
 // 从 YAML 配置文件顺序解析三段配置:
 //   ① imu:    (可选) IMU 配置 → setup_imu() 创建 IMU 驱动
 //   ② motors: (必须) 电机配置 → setup_motors() 创建所有电机驱动
-//   ③ robot:  (必须) 机器人控制配置 → 索引映射 + IMU 外参 + 闭链解耦器
+//   ③ robot:  (必须) 机器人控制配置 → 索引映射 + IMU 外参
 //
 // 配置对象用 shared_ptr 管理 (可传递到外部), 解析完毕创建线程池和初始化状态 buffer。
 //
@@ -76,7 +76,6 @@ RobotInterface::RobotInterface(const std::string& config_file) {
         YAML::Node robot_node = config["robot"];
         if (robot_node["kp"]) robot_cfg_->kp_ = robot_node["kp"].as<std::vector<double>>();
         if (robot_node["kd"]) robot_cfg_->kd_ = robot_node["kd"].as<std::vector<double>>();
-        if (robot_node["close_chain_motor_idx"]) robot_cfg_->close_chain_motor_idx_ = robot_node["close_chain_motor_idx"].as<std::vector<long int>>();
         if (robot_node["motor_sign"]) robot_cfg_->motor_sign_ = robot_node["motor_sign"].as<std::vector<long int>>();
         if (robot_node["urdf2motor"]) robot_cfg_->urdf2motor_ = robot_node["urdf2motor"].as<std::vector<long int>>();
 
@@ -103,19 +102,6 @@ RobotInterface::RobotInterface(const std::string& config_file) {
                 extrinsic_q_inv_ = q_R.inverse();            // 逆 = IMU→Body (get_quat 中用到)
             }
         }
-
-        // ── 构建 close_chain_joint_idx_ — 踝关节的 URDF 索引 ───────
-        // close_chain_motor_idx_ 存的是 CAN 总线电机索引,
-        // 通过 urdf2motor_ 转换为 URDF 关节索引供 forward_close_chain 使用
-        // close_chain_motor_idx_[i] → (在 urdf2motor_ 中查找) → URDF 索引
-        for (auto idx : robot_cfg_->close_chain_motor_idx_) {
-            auto it = std::find(robot_cfg_->urdf2motor_.begin(), robot_cfg_->urdf2motor_.end(), idx);
-            if (it != robot_cfg_->urdf2motor_.end()) {
-                close_chain_joint_idx_.push_back(std::distance(robot_cfg_->urdf2motor_.begin(), it));
-            }
-        }
-
-        // 闭链解耦功能已移除
     } else {
         throw std::runtime_error("Robot configuration not found in " + config_file);
     }
@@ -146,7 +132,6 @@ RobotInterface::RobotInterface(const std::string& config_file) {
 //
 // MotorDriver::create_motor 是工厂函数:
 //   根据 motor_type + motor_interface_type 创建具体驱动
-//   如 type="RPO" + interface="canfd" → RpoCanFdMotor
 // ============================================================================
 void RobotInterface::setup_motors(){
     size_t count = 0;
@@ -179,8 +164,6 @@ void RobotInterface::setup_imu(){
                                   imu_cfg_->baudrate_);
 }
 
-// forward_close_chain removed — no closed-chain ankle mechanism in use
-
 // ============================================================================
 // apply_action — 施加动作到机器人硬件 (最核心接口, control 线程 400Hz)
 //
@@ -194,13 +177,11 @@ void RobotInterface::setup_imu(){
 //   kd:  速度阻尼 [Nm·s/rad]
 //   tau: 前馈力矩 [Nm]
 //
-// 六步流程:
+// 四步流程:
 //   ① 前置检查 — 电机未初始化 → 直接返回
 //   ② 反向读出 — 电机编码器 → joint_q_, joint_vel_, joint_tau_ (加 joint_mutex_)
-//   ③ 正解耦   — (可选) forward_close_chain: 耦合电机值 → 独立关节值
-//   ④ 逆解耦   — (可选) get_decoupleQVT: 独立关节力矩 → 耦合电机力矩
-//   ⑤ 组装目标 — URDF 顺序 → CAN 顺序 (加 motors_mutex_)
-//   ⑥ 发送命令 — motors_mit_cmd() 并行发送到各 CAN 口
+//   ③ 组装目标 — URDF 顺序 → CAN 顺序 (加 motors_mutex_)
+//   ④ 发送命令 — motors_mit_cmd() 并行发送到各 CAN 口
 // ============================================================================
 void RobotInterface::apply_action(std::vector<float> p,
                                   std::vector<float> v,
@@ -301,7 +282,6 @@ void RobotInterface::apply_zero_torque() {
 //          等待 1000ms     →  机器人到达目标附近
 //   阶段2: KP = 原始值      →  恢复正常工作刚度, 保持姿态
 //
-// 闭链关节需要先逆解耦: 独立关节角度 → 并联电机目标位置
 // ============================================================================
 void RobotInterface::reset_joints(std::vector<double> joint_default_angle) {
     OperatingScope operating{is_operating_};  // 阻塞操作期间, control 线程跳过下发
@@ -412,7 +392,6 @@ void RobotInterface::stand_up(std::vector<double> joint_default_angle, double du
 //
 // 三阶段:
 //   ① 主动请求 (refresh_motor_status) → ② 等待 1000ms → ③ 读取数据
-//   (可选) ④ 踝关节解耦
 //
 // 与 apply_action 中读回的区别: refresh 需要主动请求 + 等待回复;
 // apply_action 是读回刚发送命令后已就绪的编码器数据, 不需要额外交互。

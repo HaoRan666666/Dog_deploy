@@ -91,7 +91,7 @@ void InferenceNode::update_stacked_obs(std::vector<float>& input_buffer, const s
     // ============================================================
     // ObsMajor 模式：每个观测分量独立滑动
     //
-    // 布局示例 (obs_num=78, frame_stack=3, field_sizes=[3,3,3,23,23,23]):
+    // 布局示例 (obs_num=53, frame_stack=3, field_sizes=[3,3,3,12,16,16]):
     //
     //   [ang_vel₀ ang_vel₁ ang_vel₂ │ grav₀ grav₁ grav₂ │ cmd₀ cmd₁ cmd₂ │
     //    jpos₀ jpos₁ jpos₂ │ jvel₀ jvel₁ jvel₂ │ act₀ act₁ act₂]
@@ -243,26 +243,20 @@ void InferenceNode::setup_model(std::unique_ptr<ModelContext>& ctx, std::string 
 //   - 手柄按 A 键复位关节
 //
 // 重置内容:
-//   - 停止推理、退出中断/运动模式
+//   - 停止推理、退出中断模式
 //   - 速度指令清零
 //   - 动作输出复位到默认关节角度
-//   - 所有策略的观测历史和运动帧归零
+//   - 所有策略的观测历史归零
 // ============================================================================
 void InferenceNode::reset_runtime_state() {
     is_running_.store(false);
     is_interrupt_.store(false);
-    is_motion_policy_.store(false);
     active_policy_idx_ = 0;
 
     // 速度指令清零 (加锁保护 joy/cmd_vel 回调)
     {
         std::unique_lock<std::mutex> lock(cmd_mutex_);
         std::fill(cmd_vel_.begin(), cmd_vel_.end(), 0.0f);
-    }
-    // 感知观测清零
-    {
-        std::unique_lock<std::mutex> lock(perception_mutex_);
-        std::fill(perception_obs_buffer_.begin(), perception_obs_buffer_.end(), 0.0f);
     }
     // 动作输出复位到默认关节角度
     {
@@ -286,7 +280,7 @@ void InferenceNode::reset_runtime_state() {
             interrupt_action_[i] = static_cast<float>(joint_default_angle_[offset + i]);
         }
     }
-    // 重置所有策略的观测历史和运动帧
+    // 重置所有策略的观测历史
     for (PolicyRuntime& policy : policies_) {
         reset_policy_runtime(policy);
     }
@@ -297,8 +291,6 @@ void InferenceNode::reset_runtime_state() {
 //
 // active_policy_idx_ 变化场景:
 //   - 初始化: 0 (默认策略)
-//   - 运动模式切换 (LB 键): 在默认策略和运动策略间切换
-//   - 运动策略轮转 (RB 键): 在多个运动策略间切换
 //
 // 提供 const 和非 const 两个重载:
 //   non-const: 推理线程使用 (修改 is_first_frame, input_buffer 等)
@@ -347,13 +339,6 @@ void InferenceNode::initialize_runtime_state() {
     quat_buffer_.assign(4, 0.0f);                                  // 姿态四元数 [w,x,y,z]
     ang_vel_buffer_.assign(3, 0.0f);                               // 角速度 [ωx,ωy,ωz]
 
-    // 感知观测: 仅当 obs_layout 中有 "perception" 分量时才分配
-    if (has_obs_source("perception")) {
-        perception_obs_buffer_.assign(perception_obs_num_, 0.0f);
-    } else {
-        perception_obs_buffer_.clear();
-    }
-
     // 中断模式: 仅当 obs_layout 中有 "interrupt" 分量时才分配
     if (has_obs_source("interrupt")) {
         interrupt_action_.assign(10, 0.0f);                       // 中断关节数固定 10 个
@@ -380,7 +365,6 @@ bool InferenceNode::supports_interrupt() const {
 //   - 单帧观测向量 obs[]
 //   - 各观测分量缓存 obs_segments[][]
 //   - ONNX 输入/输出 buffer
-//   - 运动帧序号 → 0
 //   - 首帧标志 → true (下次推理时会初始化帧栈历史)
 // ============================================================================
 void InferenceNode::reset_policy_runtime(PolicyRuntime& policy) {
@@ -492,8 +476,7 @@ void InferenceNode::control() {
 //      ├─ 关节位置/速度/力矩 → 从硬件读取
 //      ├─ IMU 角速度/四元数   → 从硬件读取
 //      ├─ 速度指令            → cmd_vel_ (手柄或 /cmd_vel)
-//      ├─ 上一帧动作          → last_act_
-//      └─ 感知观测            → perception_obs_buffer_ (外部发布)
+//      └─ 上一帧动作          → last_act_
 //
 //   2. 拼接观测 → flatten_obs_segments() → obs[53]
 //      各分量首尾相接: [ang_vel:3 | gravity_b:3 | cmd:3 | dof_pos:12 | dof_vel:16 | last_action:16]
@@ -503,15 +486,12 @@ void InferenceNode::control() {
 //   4. 帧栈更新 → update_stacked_obs()
 //      将单帧 obs 写入 input_buffer 的滑动窗口 → 构建多帧历史输入
 //
-//   5. (可选) 额外观测拼接 (RPO 感知用, wheel_quad 无)
+//   5. (可选) 额外观测拼接 (由策略配置启用)
 //
-//   6. (可选) 运动帧推进 → step_motion_frame()
-//      运动策略模式下，从 NPZ 文件读取下一帧参考姿态
-//
-//   7. ONNX 推理 → session->Run()
+//   6. ONNX 推理 → session->Run()
 //      input_buffer → 模型 → output_buffer
 //
-//   8. 后处理 → 写入 act_
+//   7. 后处理 → 写入 act_
 //      output → clamp → usd2urdf 索引重映射 → scale + offset → act_
 //      (中断模式下，最后 N 个关节用外部指令覆盖)
 //
@@ -552,7 +532,7 @@ void InferenceNode::inference() {
             publish_joint_states();
 
             // ── 步骤 2: 拼接单帧观测 ──────────────────────────────────
-            // obs_segments → obs[78]
+            // obs_segments → obs[53]
             flatten_obs_segments(policy.obs_segments, policy.obs.begin());
 
             // ── 步骤 3: 观测截断 ──────────────────────────────────────
@@ -561,7 +541,7 @@ void InferenceNode::inference() {
             });
 
             // ── 步骤 4: 帧栈更新 ──────────────────────────────────────
-            // 将 obs[78] 写入 input_buffer 的历史窗口
+            // 将 obs[53] 写入 input_buffer 的历史窗口
             update_stacked_obs(policy.ctx->input_buffer, policy.obs, policy.obs_num, policy.frame_stack,
                                policy.stack_order, policy.obs_layout_sizes, policy.is_first_frame);
 
@@ -576,7 +556,7 @@ void InferenceNode::inference() {
             // ── 首帧标志清除 (下次推理不再初始化帧栈)
             policy.is_first_frame = false;
 
-            // ── 步骤 7: ONNX 推理 ─────────────────────────────────────
+            // ── 步骤 6: ONNX 推理 ─────────────────────────────────────
             // 入参: input_names_raw → input_tensor → 模型 → output_tensor → output_names_raw
             policy.ctx->session->Run(Ort::RunOptions{nullptr},
                                      policy.ctx->input_names_raw.data(), policy.ctx->input_tensor.get(),
@@ -584,20 +564,20 @@ void InferenceNode::inference() {
                                      policy.ctx->output_names_raw.data(), policy.ctx->output_tensor.get(),
                                      policy.ctx->num_outputs);
 
-            // ── 步骤 8: 后处理 ────────────────────────────────────────
+            // ── 步骤 7: 后处理 ────────────────────────────────────────
             {
                 std::unique_lock<std::mutex> lock(act_mutex_);
                 const int n = static_cast<int>(policy.ctx->output_buffer.size());
                 for (int i = 0; i < n; i++) {
-                    // 8a: 动作截断
+                    // 7a: 动作截断
                     policy.ctx->output_buffer[i] = std::clamp(policy.ctx->output_buffer[i],
                                                                -clip_actions_, clip_actions_);
-                    // 8b: USD→URDF 关节索引重映射
+                    // 7b: USD→URDF 关节索引重映射
                     //     模型输出按 USD 关节顺序，但硬件使用 URDF 顺序
                     const size_t urdf = static_cast<size_t>(usd2urdf_[i]);
                     const float scaled = policy.ctx->output_buffer[i] *
                                          static_cast<float>(action_scales_[i]);
-                    // 8c: 速度/位置分流
+                    // 7c: 速度/位置分流
                     //     轮子 (wheel_joint_indices) → 速度控制, 不叠加默认角度
                     //     腿部                     → 位置控制, scale + 默认角度
                     const bool is_wheel =
@@ -619,7 +599,7 @@ void InferenceNode::inference() {
                     }
                 }
 
-                // ── 步骤 9: 发布动作 ──────────────────────────────────
+                // ── 步骤 8: 发布动作 ──────────────────────────────────
                 publish_action();
             }
         } catch (const std::exception& e) {
@@ -658,7 +638,7 @@ void InferenceNode::inference() {
 //
 // 线程拓扑 (4 线程):
 //   main       - SCHED_FIFO 50  - ROS2 初始化 + executor 管理
-//   executor₀  - 默认调度       - 话题订阅回调 (joy, cmd_vel, joint_state, elevation)
+//   executor₀  - 默认调度       - 话题订阅回调 (joy, cmd_vel, joint_state)
 //   executor₁  - 默认调度       - Service 回调 (reset_joints, init_motors, ...)
 //   control    - SCHED_FIFO 70  - 动作发布 (400Hz)
 //   inference  - SCHED_FIFO 70  - ONNX 推理 (50Hz)

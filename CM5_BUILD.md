@@ -44,7 +44,6 @@ sudo apt install -y \
     libboost-system-dev \
     pybind11-dev \
     python3-dev \
-    zlib1g-dev \
     ccache
 ```
 
@@ -102,7 +101,7 @@ source install/setup.bash
 colcon build --packages-select roboparty_inference
 ```
 
-- 首次构建会解压 onnxruntime + 编译 yaml-cpp / cnpy，CM5 上约 15～30 分钟。
+- 首次构建会解压 onnxruntime + 编译 yaml-cpp，CM5 上约 15～30 分钟。
 - 可用 `--parallel-workers 8` 提速。
 - 若要用 `rosdep` 装依赖，见 §5 的「package.xml 隐患」——需先修复后才能 `rosdep install` 通过。
 

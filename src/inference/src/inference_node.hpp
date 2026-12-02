@@ -25,7 +25,6 @@
 #include <sensor_msgs/msg/joint_state.hpp>
 #include <sensor_msgs/msg/joy.hpp>
 #include <geometry_msgs/msg/twist.hpp>
-#include <std_msgs/msg/float32_multi_array.hpp>
 #include <std_srvs/srv/trigger.hpp>
 #include "robot_interface.hpp"
 
@@ -37,8 +36,8 @@
 //   ObsMajor:   分量为单位 [ang_vel₀ ang_vel₁ ang_vel₂ | grav₀ grav₁ grav₂ | ...]
 // ============================================================================
 enum class ObsStackOrder {
-    FrameMajor,  // 帧优先排列 (RPO-Flat 默认, 10 帧历史)
-    ObsMajor,    // 观测分量优先排列 (AMP 使用, 3 帧历史)
+    FrameMajor,  // 按整帧排列
+    ObsMajor,    // 按观测分量排列
 };
 
 class InferenceNode;
@@ -60,7 +59,7 @@ struct ObsSourceDefinition {
 // 从 YAML 解析出的 obs_layout 中的一项，记录某个观测分量的:
 //   name:   观测分量名称 (对应 ObsSourceDefinition::name)
 //   source: 指向该分量采集函数的指针
-//   size:   该分量的维度 (如 ang_vel=3, dof_pos=23)
+//   size:   该分量的维度 (如 ang_vel=3, dof_pos=12)
 // ============================================================================
 struct ObsSourceSpec {
     std::string name;                          // 分量名
@@ -74,7 +73,7 @@ struct ObsSourceSpec {
 // 继承自 rclcpp::Node (ROS2 节点)，负责:
 //   1. 加载 YAML 配置 → 初始化多个策略 (PolicyRuntime)
 //   2. 创建 ONNX Runtime 推理会话 (ModelContext)
-//   3. 订阅传感器话题 (手柄/JointState/IMU/高程) → 构建观测 → 运行推理 → 发布动作
+//   3. 订阅传感器话题 (手柄、速度指令和关节目标) → 构建观测 → 运行推理 → 发布动作
 //   4. 提供 10 个 ROS2 Service 用于电机控制和推理管理
 //
 // 线程模型 (三线程):
@@ -85,7 +84,6 @@ struct ObsSourceSpec {
 // 运行模式:
 //   手柄模式 (默认):   摇杆 → cmd_vel
 //   /cmd_vel 模式:     外部速度指令
-//   运动策略模式:       播放预录运动轨迹 (NPZ)
 //   中断模式:           外部直接控制关节位置
 // ============================================================================
 class InferenceNode : public rclcpp::Node {
@@ -119,7 +117,6 @@ class InferenceNode : public rclcpp::Node {
     // 每个策略对应一个 ONNX 模型，有独立的:
     //   - 观测布局 (obs_layout) 和帧栈参数 (frame_stack, stack_order)
     //   - ONNX 推理上下文 (ModelContext)
-    //   - 可选的运动轨迹文件 (motion_loader)
     //   - 首帧标志 (is_first_frame) 用于观测历史初始化
     // =========================================================================
     struct PolicyRuntime {
@@ -129,10 +126,10 @@ class InferenceNode : public rclcpp::Node {
         std::vector<int> obs_layout_sizes;           // 各分量维度 (如 [3,3,3,12,16,16])
         std::vector<std::vector<float>> obs_segments; // 各分量临时缓存 (采集时逐分量填入)
         std::vector<float> obs;                      // 单帧观测向量 (所有分量拼接后)
-        std::vector<ObsSourceSpec> extra_obs_layout; // 额外观测布局 (如 perception)
+        std::vector<ObsSourceSpec> extra_obs_layout; // 额外观测布局
         std::vector<std::vector<float>> extra_obs_segments; // 额外观测分量缓存
         int obs_num = 0;                             // 单帧观测总维度 (wheel_quad: 53)
-        int extra_obs_num = 0;                       // 额外观测总维度 (RPO 感知用, wheel_quad: 0)
+        int extra_obs_num = 0;                       // 额外观测总维度
         int frame_stack = 1;                         // 保留多少帧历史 (wheel_quad: 3)
         ObsStackOrder stack_order = ObsStackOrder::FrameMajor; // 帧排列方式
         std::unique_ptr<ModelContext> ctx;           // ONNX 推理上下文
@@ -170,7 +167,6 @@ class InferenceNode : public rclcpp::Node {
             for (size_t j = 0; j < policy.extra_obs_layout.size(); j++) {
                 policy.extra_obs_segments[j].resize(policy.extra_obs_layout[j].size, 0.0f);
             }
-            // Motion policy support removed (not used by wheel_quad)
             // input_size = obs_num × frame_stack + extra_obs_num
             // 如: 53 × 3 + 0 = 159 (wheel_quad)
             setup_model(policy.ctx, policy.model_path,
@@ -188,9 +184,6 @@ class InferenceNode : public rclcpp::Node {
         cmd_subscription_ = this->create_subscription<geometry_msgs::msg::Twist>(
             "/cmd_vel", data_qos,
             std::bind(&InferenceNode::subs_cmd_callback, this, std::placeholders::_1));
-        elevation_subscription_ = this->create_subscription<std_msgs::msg::Float32MultiArray>(
-            perception_obs_topic_, data_qos,
-            std::bind(&InferenceNode::subs_elevation_callback, this, std::placeholders::_1));
         joint_state_subscription_ = this->create_subscription<sensor_msgs::msg::JointState>(
             "/joint_ref_states", data_qos,
             std::bind(&InferenceNode::subs_joint_state_callback, this, std::placeholders::_1));
@@ -259,7 +252,6 @@ class InferenceNode : public rclcpp::Node {
 
     // 查询是否有中断观测源 (ang_vel, cmd_vel 等之外的 interrupt 分量)
     bool supports_interrupt() const;
-    // has_motion_policy removed — not used by wheel_quad
 
    private:
     // =========================================================================
@@ -269,12 +261,8 @@ class InferenceNode : public rclcpp::Node {
     std::atomic<bool> is_running_{false};                   // 推理是否运行中
     std::atomic<bool> is_joy_control_{true};                // true=手柄控制 / false=/cmd_vel 控制
     std::atomic<bool> is_interrupt_{false};                 // 是否处于中断模式 (外部控制关节)
-    std::atomic<bool> is_motion_policy_{false};             // 是否处于运动策略模式 (播放 NPZ 轨迹)
     std::string robot_config_path_;                         // robot.yaml 路径
-    std::string perception_obs_topic_;                      // 感知观测话题名 (如 "elevation_data")
-    size_t current_motion_policy_idx_ = 0;                  // 当前选中的运动策略在 motion_policy_indices_ 中的序号
     int active_policy_idx_ = 0;                             // 当前活跃策略在 policies_ 中的索引
-    int perception_obs_num_;                                // 感知观测维度 (高度图)
     int joint_num_;                                         // 关节数量 (wheel_quad: 16)
     int decimation_;                                        // 控制频率降采样因子 (decimation × dt = 控制周期)
 
@@ -290,7 +278,6 @@ class InferenceNode : public rclcpp::Node {
     // =========================================================================
     rclcpp::Subscription<sensor_msgs::msg::Joy>::SharedPtr joy_subscription_;
     rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_subscription_;
-    rclcpp::Subscription<std_msgs::msg::Float32MultiArray>::SharedPtr elevation_subscription_;
     rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr joint_state_subscription_;
     rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr action_publisher_;
     rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr imu_publisher_;
@@ -336,7 +323,6 @@ class InferenceNode : public rclcpp::Node {
     // 策略列表
     // =========================================================================
     std::vector<PolicyRuntime> policies_;                   // 所有策略 (至少 1 个)
-    std::vector<int> motion_policy_indices_;                // 运动策略在 policies_ 中的索引
 
     // =========================================================================
     // ROS2 Service 实例 (11 个)
@@ -357,13 +343,12 @@ class InferenceNode : public rclcpp::Node {
     // 互斥锁 — 保护各线程共享的数据
     //
     // act_mutex_:        act_ / last_act_ (inference 写, control 读)
-    // perception_mutex_: perception_obs_buffer_ (回调写, inference 读)
     // interrupt_mutex_:  interrupt_action_ (回调写, control 读)
     // cmd_mutex_:        cmd_vel_ (joy/cmd_vel 回调写, inference 读)
-    // mode_mutex_:       is_interrupt_, is_motion_policy_, active_policy_idx_ (回调写, inference 读)
+    // mode_mutex_:       is_interrupt_ 和 active_policy_idx_ (回调写, inference 读)
     // lb_switch_mutex_:  策略切换瞬态保护 (防止 LB 按钮快速连按导致状态混乱)
     // =========================================================================
-    std::mutex act_mutex_, perception_mutex_, interrupt_mutex_,
+    std::mutex act_mutex_, interrupt_mutex_,
                cmd_mutex_, mode_mutex_, lb_switch_mutex_;
 
     // =========================================================================
@@ -375,7 +360,6 @@ class InferenceNode : public rclcpp::Node {
     std::vector<float> last_act_vel_;                       // 上一帧的速度输出 (用于 EMA 平滑)
     std::vector<float> cmd_vel_;                            // 速度指令 [vx, vy, ωz] (3 维)
     std::vector<float> interrupt_action_;                   // 中断模式下外部发送的关节目标
-    std::vector<float> perception_obs_buffer_;              // 感知观测缓存 (高度图等)
     std::vector<float> joint_pos_buffer_;                   // 关节位置缓存 (从硬件读取)
     std::vector<float> joint_vel_buffer_;                   // 关节速度缓存
     std::vector<float> joint_torques_buffer_;               // 关节力矩缓存
@@ -389,7 +373,6 @@ class InferenceNode : public rclcpp::Node {
     // =========================================================================
     void subs_joy_callback(const std::shared_ptr<sensor_msgs::msg::Joy> msg);
     void subs_cmd_callback(const std::shared_ptr<geometry_msgs::msg::Twist> msg);
-    void subs_elevation_callback(const std::shared_ptr<std_msgs::msg::Float32MultiArray> msg);
     void subs_joint_state_callback(const std::shared_ptr<sensor_msgs::msg::JointState> msg);
 
     // =========================================================================
@@ -415,9 +398,8 @@ class InferenceNode : public rclcpp::Node {
     // 运行时状态管理
     // =========================================================================
     void initialize_runtime_state();                        // 初始化所有 buffer 和消息结构
-    void reset_runtime_state();                             // 重置当前策略的状态 (首帧标志 + 运动帧)
+    void reset_runtime_state();                             // 重置推理状态及各策略的观测历史
     void reset_policy_runtime(PolicyRuntime& policy);       // 重置指定策略的观测历史
-    void step_motion_frame();                               // 运动策略模式: 推进一帧
 
     // =========================================================================
     // 观测注册与解析 (静态/半静态)
@@ -454,16 +436,14 @@ class InferenceNode : public rclcpp::Node {
     //   传感器数据:   joint_pos_buffer_, ang_vel_buffer_, quat_buffer_
     //   指令数据:     cmd_vel_ (手柄或 /cmd_vel)
     //   历史数据:     last_act_ (上一帧动作输出)
-    //   运动轨迹数据:  motion_loader (NPZ 文件中的参考关节位置/速度)
-    //   感知数据:     perception_obs_buffer_ (外部发布的高程数据)
     //   模式数据:     is_interrupt_ (中断模式标志)
     // =========================================================================
     void get_cmd_vel_obs(std::vector<float>& segment);      // 速度指令 "cmd_vel":3
     void get_ang_vel_obs(std::vector<float>& segment);      // 角速度 "ang_vel":3
     void get_gravity_b_obs(std::vector<float>& segment);    // 重力方向 "gravity_b":3
-    void get_dof_pos_obs(std::vector<float>& segment);      // 关节位置 "dof_pos":23
-    void get_dof_vel_obs(std::vector<float>& segment);      // 关节速度 "dof_vel":23
-    void get_last_action_obs(std::vector<float>& segment);  // 上一帧动作 "last_action":23
+    void get_dof_pos_obs(std::vector<float>& segment);      // 关节位置 "dof_pos":12
+    void get_dof_vel_obs(std::vector<float>& segment);      // 关节速度 "dof_vel":16
+    void get_last_action_obs(std::vector<float>& segment);  // 上一帧动作 "last_action":16
     void get_interrupt_obs(std::vector<float>& segment);    // 中断标志 "interrupt":1
 
     // =========================================================================

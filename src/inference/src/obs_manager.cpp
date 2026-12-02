@@ -49,8 +49,8 @@ ObsSourceSpec make_source_spec(const std::string& name,
 // ---------------------------------------------------------------------------
 // split_obs_layout_spec — 将逗号分隔的布局字符串拆分为独立的分量描述
 //
-// 输入:  "ang_vel:3, gravity_b:3, dof_pos:23, dof_vel:23"
-// 输出:  ["ang_vel:3", "gravity_b:3", "dof_pos:23", "dof_vel:23"]
+// 输入:  "ang_vel:3, gravity_b:3, dof_pos:12, dof_vel:16"
+// 输出:  ["ang_vel:3", "gravity_b:3", "dof_pos:12", "dof_vel:16"]
 //
 // 处理细节:
 //   - 用逗号作为分隔符
@@ -85,7 +85,7 @@ std::vector<std::string> split_obs_layout_spec(const std::string& layout_spec) {
 // 设计为 static 局部变量 → 首次调用时初始化一次, 之后直接返回引用, 零开销。
 //
 // 注册表的作用:
-//   YAML 里的 obs_layout: "ang_vel:3, dof_pos:23, ..."
+//   YAML 里的 obs_layout: "ang_vel:3, dof_pos:12, ..."
 //        ↓ parse_obs_layout() 解析
 //        ↓ 用 "ang_vel" 查这张表 → 找到 &InferenceNode::get_ang_vel_obs
 //        ↓ 存入 ObsSourceSpec.source
@@ -131,7 +131,7 @@ const std::vector<ObsSourceDefinition>& InferenceNode::obs_source_definitions() 
 // parse_obs_layout — 解析 YAML 的观测布局字符串 → 可执行的 ObsSourceSpec 列表
 //
 // 这是整个观测系统的核心入口。YAML 中的 obs_layout 是一行纯文本:
-//   "ang_vel:3, gravity_b:3, cmd_vel:3, dof_pos:23, dof_vel:23, last_action:23"
+//   "ang_vel:3, gravity_b:3, cmd_vel:3, dof_pos:12, dof_vel:16, last_action:16"
 //
 // 解析过程:
 //   1. 按逗号拆分成独立的分量描述 ("ang_vel:3", "gravity_b:3", ...)
@@ -273,15 +273,15 @@ void InferenceNode::update_obs_segments(std::vector<std::vector<float>>& segment
 // flatten_obs_segments — 将多个分量缓存拼接为一维观测向量
 //
 // 输入:  segments = [[ang_vel:3], [gravity_b:3], [cmd_vel:3],
-//                    [dof_pos:23], [dof_vel:23], [last_action:23]]
+//                    [dof_pos:12], [dof_vel:16], [last_action:16]]
 //
 // 输出:  output = [ang_vel₀, ang_vel₁, ang_vel₂,     ← offset 0
 //                  gravity_b₀, gravity_b₁, gravity_b₂, ← offset 3
 //                  cmd_vel₀, cmd_vel₁, cmd_vel₂,       ← offset 6
-//                  dof_pos₀...dof_pos₂₂,               ← offset 9
-//                  dof_vel₀...dof_vel₂₂,               ← offset 32
-//                  last_action₀...last_action₂₂]        ← offset 55
-//                                                        total: 78 维
+//                  dof_pos₀...dof_pos₁₁,               ← offset 9
+//                  dof_vel₀...dof_vel₁₅,               ← offset 21
+//                  last_action₀...last_action₁₅]        ← offset 37
+//                                                        total: 53 维
 //
 // 这是观测构建的最终一步: 各分量按 layout 顺序首尾相接,
 // 形成一个与训练时完全一致的扁平的观测向量, 然后送入帧栈 (update_stacked_obs)
@@ -305,14 +305,13 @@ void InferenceNode::flatten_obs_segments(const std::vector<std::vector<float>>& 
 //   void get_xxx_obs(std::vector<float>& segment)
 //
 // 参数 segment:
-//   - 大小已由调用方在初始化时 resize 为分量维度 (如 3 或 23)
+//   - 大小已由调用方在初始化时 resize 为分量维度 (如 3 或 16)
 //   - 函数直接写入 segment[i], 不改变 segment 的大小
 //
 // 数据来源:
 //   - 传感器 (RobotInterface): ang_vel, gravity_b, dof_pos, dof_vel
-//   - 共享缓冲区:            cmd_vel (手柄/话题), perception (外部)
+//   - 共享缓冲区:            cmd_vel (手柄/话题)
 //   - 模型输出:              last_action (上一帧 ONNX 输出)
-//   - 运动文件:              motion_pos, motion_vel (NPZ 轨迹)
 //   - 原子标志位:            interrupt (is_interrupt_)
 //
 // 缩放 (scaling):
@@ -498,5 +497,3 @@ void InferenceNode::get_last_action_obs(std::vector<float>& segment) {
 void InferenceNode::get_interrupt_obs(std::vector<float>& segment) {
     segment[0] = is_interrupt_.load() ? 1.0f : 0.0f;
 }
-
-// get_perception_obs removed — not used by wheel_quad
